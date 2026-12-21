@@ -150,3 +150,28 @@ func TestCreateErrorIsReturnedNotFatal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStalePartFileIsReplacedAndFinalPathAppearsOnlyWhenComplete(t *testing.T) {
+	var sawFinal atomic.Bool
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat("a.txt"); err == nil {
+			sawFinal.Store(true)
+		}
+		w.Write([]byte("hello"))
+	})
+	if err := os.WriteFile("a.txt.part", []byte("tru"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	downloadNew(client, keys("a.txt"), map[string]bool{})
+
+	if sawFinal.Load() {
+		t.Fatal("final path existed during download")
+	}
+	if b, err := os.ReadFile("a.txt"); err != nil || string(b) != "hello" {
+		t.Fatalf("got %q %v", b, err)
+	}
+	if _, err := os.Stat("a.txt.part"); !os.IsNotExist(err) {
+		t.Fatalf("part file left: %v", err)
+	}
+}

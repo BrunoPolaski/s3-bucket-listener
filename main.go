@@ -100,9 +100,10 @@ func downloadFile(client *s3.Client, key string) error {
 		}
 	}
 
-	file, err := os.Create(key)
+	partPath := key + ".part"
+	file, err := os.Create(partPath)
 	if err != nil {
-		return fmt.Errorf("failed to create file %s: %w", key, err)
+		return fmt.Errorf("failed to create file %s: %w", partPath, err)
 	}
 
 	fmt.Printf("Downloading file %s...\n", key)
@@ -113,13 +114,18 @@ func downloadFile(client *s3.Client, key string) error {
 	})
 	if err != nil {
 		file.Close()
-		os.Remove(key)
+		os.Remove(partPath)
 		return fmt.Errorf("failed to download file %s: %w", key, err)
 	}
 
 	if err := file.Close(); err != nil {
-		os.Remove(key)
+		os.Remove(partPath)
 		return fmt.Errorf("failed to write file %s: %w", key, err)
+	}
+
+	if err := os.Rename(partPath, key); err != nil {
+		os.Remove(partPath)
+		return fmt.Errorf("failed to finalize file %s: %w", key, err)
 	}
 
 	fmt.Printf("Download succeeded.\n\n")
