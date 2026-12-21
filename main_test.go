@@ -1,0 +1,102 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync/atomic"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+)
+
+func newTestClient(t *testing.T, handler http.HandlerFunc) *s3.Client {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	t.Setenv("S3_BUCKET", "bucket")
+	chdirTemp(t)
+
+	return s3.New(s3.Options{
+		Region:                     "sa-east-1",
+		BaseEndpoint:               aws.String(srv.URL),
+		UsePathStyle:               true,
+		Credentials:                credentials.NewStaticCredentialsProvider("k", "s", ""),
+		ResponseChecksumValidation: aws.ResponseChecksumValidationUnset,
+		HTTPClient:                 srv.Client(),
+	})
+}
+
+func chdirTemp(t *testing.T) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(old) })
+}
+
+func keys(ks ...string) []types.Object {
+	var out []types.Object
+	for _, k := range ks {
+		out = append(out, types.Object{Key: aws.String(k)})
+	}
+	return out
+}
+
+func TestFailedDownloadLeavesNoFileAndIsRetried(t *testing.T) {
+	var fail atomic.Bool
+	fail.Store(true)
+	var gets atomic.Int32
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		if fail.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Write([]byte("hello"))
+	})
+	done := map[string]bool{}
+
+	downloadNew(client, keys("a.txt"), done)
+
+	if _, err := os.Stat("a.txt"); !os.IsNotExist(err) {
+		t.Fatalf("partial file left: %v", err)
+	}
+	if done["a.txt"] {
+		t.Fatal("failed key marked as done")
+	}
+
+	fail.Store(false)
+	downloadNew(client, keys("a.txt"), done)
+
+	if b, err := os.ReadFile("a.txt"); err != nil || string(b) != "hello" {
+		t.Fatalf("got %q %v", b, err)
+	}
+	if !done["a.txt"] {
+		t.Fatal("successful key not marked as done")
+	}
+}
+
+func TestSuccessfulDownloadIsNotRepeated(t *testing.T) {
+	var gets atomic.Int32
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		w.Write([]byte("hello"))
+	})
+	done := map[string]bool{}
+
+	downloadNew(client, keys("a.txt"), done)
+	after := gets.Load()
+	downloadNew(client, keys("a.txt"), done)
+
+	if after == 0 || gets.Load() != after {
+		t.Fatalf("requests: first=%d total=%d", after, gets.Load())
+	}
+}

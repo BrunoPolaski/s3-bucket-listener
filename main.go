@@ -57,20 +57,26 @@ func main() {
 			}
 		}
 
-		for _, object := range objects {
-			if !downloadedFiles[*object.Key] {
-				downloadedFiles[*object.Key] = true
-
-				err := downloadFile(client, *object.Key)
-				if err != nil {
-					log.Printf("Error downloading file %s: %v", *object.Key, err)
-				}
-			}
-		}
+		downloadNew(client, objects, downloadedFiles)
 
 		objects = nil
 
 		time.Sleep(5 * time.Second)
+	}
+}
+
+func downloadNew(client *s3.Client, objects []types.Object, downloaded map[string]bool) {
+	for _, object := range objects {
+		if downloaded[*object.Key] {
+			continue
+		}
+
+		if err := downloadFile(client, *object.Key); err != nil {
+			log.Printf("Error downloading file %s: %v", *object.Key, err)
+			continue
+		}
+
+		downloaded[*object.Key] = true
 	}
 }
 
@@ -91,8 +97,6 @@ func downloadFile(client *s3.Client, key string) error {
 		log.Fatal(err)
 	}
 
-	defer file.Close()
-
 	fmt.Printf("Downloading file %s...\n", key)
 	downloader := manager.NewDownloader(client)
 	_, err = downloader.Download(context.TODO(), file, &s3.GetObjectInput{
@@ -100,7 +104,14 @@ func downloadFile(client *s3.Client, key string) error {
 		Key:    aws.String(key),
 	})
 	if err != nil {
+		file.Close()
+		os.Remove(key)
 		return fmt.Errorf("failed to download file %s: %w", key, err)
+	}
+
+	if err := file.Close(); err != nil {
+		os.Remove(key)
+		return fmt.Errorf("failed to write file %s: %w", key, err)
 	}
 
 	fmt.Printf("Download succeeded.\n\n")
