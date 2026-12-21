@@ -100,3 +100,53 @@ func TestSuccessfulDownloadIsNotRepeated(t *testing.T) {
 		t.Fatalf("requests: first=%d total=%d", after, gets.Load())
 	}
 }
+
+func csvHandler(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte("a,b"))
+}
+
+func TestFolderMarkerCreatesDirectory(t *testing.T) {
+	client := newTestClient(t, csvHandler)
+
+	if err := downloadFile(client, "reports/"); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Stat("reports"); err != nil || !info.IsDir() {
+		t.Fatalf("directory missing: %v", err)
+	}
+}
+
+func TestFileInsideFolderIsDownloaded(t *testing.T) {
+	client := newTestClient(t, csvHandler)
+
+	if err := downloadFile(client, "reports/"); err != nil {
+		t.Fatal(err)
+	}
+	if err := downloadFile(client, "reports/a.csv"); err != nil {
+		t.Fatal(err)
+	}
+
+	if b, err := os.ReadFile("reports/a.csv"); err != nil || string(b) != "a,b" {
+		t.Fatalf("got %q %v", b, err)
+	}
+}
+
+func TestCreateErrorIsReturnedNotFatal(t *testing.T) {
+	client := newTestClient(t, csvHandler)
+	if err := os.Mkdir("readonly", 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod("readonly", 0o700) })
+
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	if err := downloadFile(client, "readonly/a.csv"); err == nil {
+		t.Fatal("expected an error")
+	}
+	if err := downloadFile(client, "b.csv"); err != nil {
+		t.Fatal(err)
+	}
+}

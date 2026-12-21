@@ -86,6 +86,14 @@ func downloadFile(client *s3.Client, key string) error {
 		return nil
 	}
 
+	if strings.HasSuffix(key, "/") {
+		if err := os.MkdirAll(key, os.ModePerm); err != nil {
+			return fmt.Errorf("failed to create directory %s: %w", key, err)
+		}
+
+		return nil
+	}
+
 	if getParentDir(key) != "" {
 		if err := os.MkdirAll(getParentDir(key), os.ModePerm); err != nil {
 			return fmt.Errorf("failed to create directories for %s: %w", key, err)
@@ -94,7 +102,7 @@ func downloadFile(client *s3.Client, key string) error {
 
 	file, err := os.Create(key)
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("failed to create file %s: %w", key, err)
 	}
 
 	fmt.Printf("Downloading file %s...\n", key)
