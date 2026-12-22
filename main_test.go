@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -159,7 +160,10 @@ func TestStalePartFileIsReplacedAndFinalPathAppearsOnlyWhenComplete(t *testing.T
 		}
 		w.Write([]byte("hello"))
 	})
-	if err := os.WriteFile("a.txt.part", []byte("tru"), 0o644); err != nil {
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpDir+"/a.txt", []byte("tru"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -171,7 +175,23 @@ func TestStalePartFileIsReplacedAndFinalPathAppearsOnlyWhenComplete(t *testing.T
 	if b, err := os.ReadFile("a.txt"); err != nil || string(b) != "hello" {
 		t.Fatalf("got %q %v", b, err)
 	}
-	if _, err := os.Stat("a.txt.part"); !os.IsNotExist(err) {
+	if _, err := os.Stat(tmpDir + "/a.txt"); !os.IsNotExist(err) {
 		t.Fatalf("part file left: %v", err)
+	}
+}
+
+func TestPartKeyIsKeptWhenBaseKeyAppearsLater(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.TrimPrefix(r.URL.Path, "/")))
+	})
+	downloaded := map[string]bool{}
+
+	downloadNew(client, keys("a.txt.part"), downloaded)
+	downloadNew(client, keys("a.txt", "a.txt.part"), downloaded)
+
+	for _, name := range []string{"a.txt", "a.txt.part"} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatalf("%s missing: %v", name, err)
+		}
 	}
 }

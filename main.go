@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/joho/godotenv"
 )
+
+const tmpDir = ".s3-listener-tmp"
 
 func main() {
 	if err := godotenv.Load(); err != nil {
@@ -67,7 +70,7 @@ func main() {
 
 func downloadNew(client *s3.Client, objects []types.Object, downloaded map[string]bool) {
 	for _, object := range objects {
-		if downloaded[*object.Key] {
+		if downloaded[*object.Key] || strings.HasPrefix(*object.Key, tmpDir+"/") {
 			continue
 		}
 
@@ -100,7 +103,11 @@ func downloadFile(client *s3.Client, key string) error {
 		}
 	}
 
-	partPath := key + ".part"
+	partPath := filepath.Join(tmpDir, key)
+	if err := os.MkdirAll(filepath.Dir(partPath), os.ModePerm); err != nil {
+		return fmt.Errorf("failed to create temp directory for %s: %w", key, err)
+	}
+
 	file, err := os.Create(partPath)
 	if err != nil {
 		return fmt.Errorf("failed to create file %s: %w", partPath, err)
