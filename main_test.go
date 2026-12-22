@@ -195,3 +195,28 @@ func TestPartKeyIsKeptWhenBaseKeyAppearsLater(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyOutsideDownloadDirectoryIsRefused(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("bad"))
+	})
+	if err := os.WriteFile("a.txt", []byte("good"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir("sub"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, key := range []string{"../a.txt", "/abs/a.txt"} {
+		if err := downloadFile(client, key); err == nil {
+			t.Fatalf("expected error for key %s", key)
+		}
+	}
+
+	if b, err := os.ReadFile("../a.txt"); err != nil || string(b) != "good" {
+		t.Fatalf("a.txt changed: %q %v", b, err)
+	}
+}
