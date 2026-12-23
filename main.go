@@ -84,7 +84,7 @@ func downloadNew(client *s3.Client, objects []types.Object, downloaded map[strin
 }
 
 func downloadFile(client *s3.Client, key string) error {
-	if !filepath.IsLocal(key) {
+	if !filepath.IsLocal(key) || filepath.Clean(key) != strings.TrimSuffix(key, "/") {
 		return fmt.Errorf("refusing key outside the download directory: %s", key)
 	}
 

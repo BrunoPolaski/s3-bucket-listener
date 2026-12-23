@@ -220,3 +220,20 @@ func TestKeyOutsideDownloadDirectoryIsRefused(t *testing.T) {
 		t.Fatalf("a.txt changed: %q %v", b, err)
 	}
 }
+
+func TestKeyChangedByCleaningIsRefused(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("bad"))
+	})
+	if err := os.WriteFile("a.txt", []byte("good"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := downloadFile(client, "x/../a.txt"); err == nil {
+		t.Fatal("expected error for key x/../a.txt")
+	}
+
+	if b, err := os.ReadFile("a.txt"); err != nil || string(b) != "good" {
+		t.Fatalf("a.txt changed: %q %v", b, err)
+	}
+}
