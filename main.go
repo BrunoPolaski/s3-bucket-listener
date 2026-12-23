@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/joho/godotenv"
 )
+
+const tmpDir = ".s3-listener-tmp"
 
 func main() {
 	if err := godotenv.Load(); err != nil {
@@ -67,7 +70,7 @@ func main() {
 
 func downloadNew(client *s3.Client, objects []types.Object, downloaded map[string]bool) {
 	for _, object := range objects {
-		if downloaded[*object.Key] {
+		if downloaded[*object.Key] || strings.HasPrefix(*object.Key, tmpDir+"/") {
 			continue
 		}
 
@@ -81,6 +84,10 @@ func downloadNew(client *s3.Client, objects []types.Object, downloaded map[strin
 }
 
 func downloadFile(client *s3.Client, key string) error {
+	if !filepath.IsLocal(key) || filepath.Clean(key) != strings.TrimSuffix(key, "/") {
+		return fmt.Errorf("refusing key outside the download directory: %s", key)
+	}
+
 	//check if the file already exists
 	if _, err := os.Stat(key); err == nil {
 		return nil
@@ -100,9 +107,14 @@ func downloadFile(client *s3.Client, key string) error {
 		}
 	}
 
-	file, err := os.Create(key)
+	partPath := filepath.Join(tmpDir, key)
+	if err := os.MkdirAll(filepath.Dir(partPath), os.ModePerm); err != nil {
+		return fmt.Errorf("failed to create temp directory for %s: %w", key, err)
+	}
+
+	file, err := os.Create(partPath)
 	if err != nil {
-		return fmt.Errorf("failed to create file %s: %w", key, err)
+		return fmt.Errorf("failed to create file %s: %w", partPath, err)
 	}
 
 	fmt.Printf("Downloading file %s...\n", key)
@@ -113,13 +125,18 @@ func downloadFile(client *s3.Client, key string) error {
 	})
 	if err != nil {
 		file.Close()
-		os.Remove(key)
+		os.Remove(partPath)
 		return fmt.Errorf("failed to download file %s: %w", key, err)
 	}
 
 	if err := file.Close(); err != nil {
-		os.Remove(key)
+		os.Remove(partPath)
 		return fmt.Errorf("failed to write file %s: %w", key, err)
+	}
+
+	if err := os.Rename(partPath, key); err != nil {
+		os.Remove(partPath)
+		return fmt.Errorf("failed to finalize file %s: %w", key, err)
 	}
 
 	fmt.Printf("Download succeeded.\n\n")

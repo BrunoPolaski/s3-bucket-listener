@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -148,5 +149,91 @@ func TestCreateErrorIsReturnedNotFatal(t *testing.T) {
 	}
 	if err := downloadFile(client, "b.csv"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStalePartFileIsReplacedAndFinalPathAppearsOnlyWhenComplete(t *testing.T) {
+	var sawFinal atomic.Bool
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat("a.txt"); err == nil {
+			sawFinal.Store(true)
+		}
+		w.Write([]byte("hello"))
+	})
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpDir+"/a.txt", []byte("tru"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	downloadNew(client, keys("a.txt"), map[string]bool{})
+
+	if sawFinal.Load() {
+		t.Fatal("final path existed during download")
+	}
+	if b, err := os.ReadFile("a.txt"); err != nil || string(b) != "hello" {
+		t.Fatalf("got %q %v", b, err)
+	}
+	if _, err := os.Stat(tmpDir + "/a.txt"); !os.IsNotExist(err) {
+		t.Fatalf("part file left: %v", err)
+	}
+}
+
+func TestPartKeyIsKeptWhenBaseKeyAppearsLater(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.TrimPrefix(r.URL.Path, "/")))
+	})
+	downloaded := map[string]bool{}
+
+	downloadNew(client, keys("a.txt.part"), downloaded)
+	downloadNew(client, keys("a.txt", "a.txt.part"), downloaded)
+
+	for _, name := range []string{"a.txt", "a.txt.part"} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatalf("%s missing: %v", name, err)
+		}
+	}
+}
+
+func TestKeyOutsideDownloadDirectoryIsRefused(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("bad"))
+	})
+	if err := os.WriteFile("a.txt", []byte("good"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir("sub"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, key := range []string{"../a.txt", "/abs/a.txt"} {
+		if err := downloadFile(client, key); err == nil {
+			t.Fatalf("expected error for key %s", key)
+		}
+	}
+
+	if b, err := os.ReadFile("../a.txt"); err != nil || string(b) != "good" {
+		t.Fatalf("a.txt changed: %q %v", b, err)
+	}
+}
+
+func TestKeyChangedByCleaningIsRefused(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("bad"))
+	})
+	if err := os.WriteFile("a.txt", []byte("good"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := downloadFile(client, "x/../a.txt"); err == nil {
+		t.Fatal("expected error for key x/../a.txt")
+	}
+
+	if b, err := os.ReadFile("a.txt"); err != nil || string(b) != "good" {
+		t.Fatalf("a.txt changed: %q %v", b, err)
 	}
 }
